@@ -1,0 +1,1072 @@
+﻿=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\config\DataInitializer.java ===
+package com.vitebsk.schedule.config;
+
+import com.vitebsk.schedule.dto.Employee;
+import com.vitebsk.schedule.repository.EmployeeRepository;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+@Configuration
+public class DataInitializer {
+
+    @Bean
+    CommandLineRunner initEmployees(EmployeeRepository repository) {
+        return args -> {
+            if (repository.count() == 0) {
+                List<LocalDate> vacation = new ArrayList<>();
+                List<LocalDate> disability = new ArrayList<>();
+                vacation.add(LocalDate.of(2026,12,10));
+                disability.add(LocalDate.of(2026,12,15));
+                List<Employee> staff = List.of(
+                        new Employee(null, "РРІР°РЅРѕРІ Р.Р.", vacation, null, 168),
+                        new Employee(null, "РџРµС‚СЂРѕРІ Рџ.Рџ.", null, disability, 168),
+                        new Employee(null, "РЎРёРґРѕСЂРѕРІ РЎ.РЎ.", null, null, 168),
+                        new Employee(null, "РЎРјРёСЂРЅРѕРІР° Рђ.Р’.", null, null, 168),
+                        new Employee(null, "РљСѓР·РЅРµС†РѕРІ Р”.Рђ.", null, null, 168),
+                        new Employee(null, "РџРѕРїРѕРІР° Р•.РЎ.", null, null, 168),
+                        new Employee(null, "Р’Р°СЃРёР»СЊРµРІ Рњ.Р.", null, null, 168),
+                        new Employee(null, "РќРѕРІРёРєРѕРІР° Рћ.Рќ.", null, null, 168),
+                        new Employee(null, "Р¤РµРґРѕСЂРѕРІ Рљ.Р›.", null, null, 168),
+                        new Employee(null, "РњРѕСЂРѕР·РѕРІР° Рў.Р’.", null, null, 168),
+                        new Employee(null, "Р’РѕР»РєРѕРІ Рђ.Р“.", null, null, 168),
+                        new Employee(null, "РђР»РµРєСЃРµРµРІР° Рќ.Рџ.", null, null, 168),
+                        new Employee(null, "Р›РµР±РµРґРµРІ Р .Рћ.", null, null, 168)
+                );
+                repository.saveAll(staff);
+            }
+        };
+    }
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\controller\ScheduleController.java ===
+package com.vitebsk.schedule.controller;
+
+import ai.timefold.solver.core.api.solver.SolverManager;
+import ai.timefold.solver.core.api.solver.SolverStatus;
+import com.vitebsk.schedule.dto.Schedule;
+import com.vitebsk.schedule.service.ScheduleService;
+import jakarta.validation.Valid;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+@RestController
+@RequestMapping("/schedule")
+public class ScheduleController {
+
+    private final ScheduleService scheduleService;
+    private final SolverManager<Schedule> solverManager;
+
+    public ScheduleController(ScheduleService scheduleService, SolverManager<Schedule> solverManager) {
+        this.scheduleService = scheduleService;
+        this.solverManager = solverManager;
+    }
+
+    @PostMapping("/create")
+    public Map<String, Object> startSolving(@RequestParam(defaultValue = "2026") int year,
+                                            @RequestParam(defaultValue = "12") int month) {
+        UUID jobId = UUID.randomUUID();
+        Schedule problem = scheduleService.buildProblem(year, month);
+
+        solverManager.solveBuilder()
+                .withProblemId(jobId)
+                .withProblem(problem)
+                .withBestSolutionEventConsumer(event ->
+                        scheduleService.saveSolution(jobId, event.solution()))
+                .run();
+
+        return Map.of("jobId", jobId, "status", solverManager.getSolverStatus(jobId));
+    }
+
+    @GetMapping("/status/{jobId}")
+    public Map<String, Object> getStatus(@PathVariable UUID jobId) {
+        SolverStatus status = solverManager.getSolverStatus(jobId);
+        Schedule currentBest = scheduleService.getSolution(jobId);
+        return Map.of(
+                "jobId", jobId,
+                "status", status,
+                "score", currentBest != null && currentBest.getScore() != null ? currentBest.getScore().toString() : "N/A"
+        );
+    }
+
+    @GetMapping(path = "/table", produces = MediaType.TEXT_HTML_VALUE)
+    public String getTable(@RequestParam(required = false) UUID jobId) {
+        return scheduleService.buildHtmlTable(jobId);
+    }
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\dto\Employee.java ===
+package com.vitebsk.schedule.dto;
+
+
+import ai.timefold.solver.core.api.domain.common.PlanningId;
+import jakarta.persistence.*;
+
+import java.time.LocalDate;
+import java.util.List;
+
+@Entity
+public class Employee {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @PlanningId
+    private Long id;
+    private String name;
+    @ElementCollection(fetch = FetchType.EAGER)
+    private List<LocalDate> vacation;
+    @ElementCollection(fetch = FetchType.EAGER)
+    private List<LocalDate> disability;
+    private int maxMonthlyHours;
+
+    public Employee() {
+
+    }
+
+    public Employee(Long id, String name, List<LocalDate> vacation, List<LocalDate> disability, int maxMonthlyHours) {
+        this.id = id;
+        this.name = name;
+        this.vacation = vacation;
+        this.disability = disability;
+        this.maxMonthlyHours = maxMonthlyHours;
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public List<LocalDate> getVacation() {
+        return vacation;
+    }
+
+    public void setVacation(List<LocalDate> vacation) {
+        this.vacation = vacation;
+    }
+
+    public List<LocalDate> getDisability() {
+        return disability;
+    }
+
+    public void setDisability(List<LocalDate> disability) {
+        this.disability = disability;
+    }
+
+    public int getMaxMonthlyHours() {
+        return maxMonthlyHours;
+    }
+
+    public void setMaxMonthlyHours(int maxMonthlyHours) {
+        this.maxMonthlyHours = maxMonthlyHours;
+    }
+
+    public int getMaxMonthlyMinutes() {
+        return maxMonthlyHours * 60;
+    }
+
+    public boolean isUnavailableOn(LocalDate date) {
+        if (date == null) return false;
+        return (vacation != null && vacation.contains(date))
+                || (disability != null && disability.contains(date));
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) return true;
+        if (!(obj instanceof Employee other)) return false;
+        return id != null && id.equals(other.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return id != null ? id.hashCode() : System.identityHashCode(this);
+    }
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\dto\LunchSlotKey.java ===
+package com.vitebsk.schedule.dto;
+
+import java.time.LocalTime;
+
+public record LunchSlotKey(TimeSlot timeSlot, LocalTime time) {
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\dto\Schedule.java ===
+package com.vitebsk.schedule.dto;
+
+import ai.timefold.solver.core.api.domain.solution.PlanningEntityCollectionProperty;
+import ai.timefold.solver.core.api.domain.solution.PlanningScore;
+import ai.timefold.solver.core.api.domain.solution.PlanningSolution;
+import ai.timefold.solver.core.api.domain.solution.ProblemFactCollectionProperty;
+import ai.timefold.solver.core.api.domain.valuerange.ValueRangeProvider;
+import ai.timefold.solver.core.api.score.HardSoftScore;
+import jakarta.validation.Valid;
+
+import java.time.LocalTime;
+import java.util.List;
+
+@PlanningSolution
+public class Schedule {
+
+    @ValueRangeProvider(id = "timeSlots")
+    @ProblemFactCollectionProperty
+    @Valid
+    private List<TimeSlot> timeSlots;
+
+    @ValueRangeProvider(id = "employees")
+    @ProblemFactCollectionProperty
+    private List<Employee> employees;
+
+    @ValueRangeProvider(id = "lunchTimes")
+    @ProblemFactCollectionProperty
+    private List<LocalTime> possibleLunchStartTimes= List.of(
+            LocalTime.of(10, 0),
+            LocalTime.of(10, 15),
+            LocalTime.of(10, 30),
+            LocalTime.of(10, 45),
+            LocalTime.of(11, 0),
+            LocalTime.of(11, 15),
+            LocalTime.of(11, 30),
+            LocalTime.of(11, 45),
+            LocalTime.of(12, 0),
+            LocalTime.of(12, 15),
+            LocalTime.of(12, 30),
+            LocalTime.of(12, 45),
+            LocalTime.of(13, 0),
+            LocalTime.of(13, 15),
+            LocalTime.of(13, 30),
+            LocalTime.of(13, 45),
+            LocalTime.of(14, 0),
+            LocalTime.of(14, 15),
+            LocalTime.of(14, 30),
+            LocalTime.of(14, 45),
+            LocalTime.of(15, 0)
+    );
+
+    @PlanningEntityCollectionProperty
+    private List<Shift> shifts;
+
+    @PlanningScore
+    private HardSoftScore score;
+
+    public Schedule() {
+
+    }
+
+    public Schedule(List<TimeSlot> timeSlots, List<Employee> employees, List<Shift> shifts, HardSoftScore score) {
+        this.timeSlots = timeSlots;
+        this.employees = employees;
+        this.shifts = shifts;
+        this.score = score;
+    }
+
+    public List<TimeSlot> getTimeSlots() {
+        return timeSlots;
+    }
+
+    public void setTimeSlots(List<TimeSlot> timeSlots) {
+        this.timeSlots = timeSlots;
+    }
+
+    public List<Employee> getEmployees() {
+        return employees;
+    }
+
+    public void setEmployees(List<Employee> employees) {
+        this.employees = employees;
+    }
+
+    public List<Shift> getShifts() {
+        return shifts;
+    }
+
+    public void setShifts(List<Shift> shifts) {
+        this.shifts = shifts;
+    }
+
+    public HardSoftScore getScore() {
+        return score;
+    }
+
+    public void setScore(HardSoftScore score) {
+        this.score = score;
+    }
+
+    public List<LocalTime> getPossibleLunchStartTimes() {
+        return possibleLunchStartTimes;
+    }
+
+    public void setPossibleLunchStartTimes(List<LocalTime> possibleLunchStartTimes) {
+        this.possibleLunchStartTimes = possibleLunchStartTimes;
+    }
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\dto\Shift.java ===
+package com.vitebsk.schedule.dto;
+
+import ai.timefold.solver.core.api.domain.common.PlanningId;
+import ai.timefold.solver.core.api.domain.entity.PlanningEntity;
+import ai.timefold.solver.core.api.domain.variable.PlanningVariable;
+
+import java.time.DayOfWeek;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
+
+@PlanningEntity
+public class Shift {
+
+    @PlanningId
+    private Long id;
+
+    @PlanningVariable(allowsUnassigned = true, valueRangeProviderRefs = "employees")
+    private Employee employee;
+
+    private TimeSlot timeSlot;
+
+    @PlanningVariable(valueRangeProviderRefs = "lunchTimes")
+    private LocalTime lunchStartTime;
+
+    private LocalTime customEndTime;
+
+    public LocalTime getEffectiveEndTime() {
+        if (customEndTime != null) {
+            return customEndTime;
+        }
+        return timeSlot != null ? timeSlot.getEndTime() : null;
+    }
+
+    public int getEffectiveMinutes() {
+        if (timeSlot == null) return 0;
+        if (customEndTime == null) return timeSlot.getTotalMinutes();
+
+        int raw = (int) java.time.Duration.between(timeSlot.getStartTime(), customEndTime).toMinutes();
+        int lunch = (timeSlot.getDate().getDayOfWeek() == java.time.DayOfWeek.SATURDAY) ? 30 : 60;
+        if (lunchStartTime != null && !customEndTime.isAfter(lunchStartTime)) {
+            return Math.max(0, raw);
+        }
+        return Math.max(0, raw - lunch);
+    }
+
+    public Shift() {
+
+    }
+
+    public Shift(Long id, Employee employee, TimeSlot timeSlot) {
+        this.id = id;
+        this.employee = employee;
+        this.timeSlot = timeSlot;
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public Employee getEmployee() {
+        return employee;
+    }
+
+    public void setEmployee(Employee employee) {
+        this.employee = employee;
+    }
+
+    public TimeSlot getTimeSlot() {
+        return timeSlot;
+    }
+
+    public void setTimeSlot(TimeSlot timeSlot) {
+        this.timeSlot = timeSlot;
+    }
+
+    public LocalTime getLunchStartTime() {
+        return lunchStartTime;
+    }
+
+    public void setLunchStartTime(LocalTime lunchStartTime) {
+        this.lunchStartTime = lunchStartTime;
+    }
+
+    public LocalTime getLunchTimeEnd(){
+        if(lunchStartTime == null || timeSlot == null || timeSlot.getDate() == null){
+            return null;
+        }
+        int duration = (timeSlot.getDate().getDayOfWeek() == DayOfWeek.SATURDAY) ? 30 : 60;
+        return lunchStartTime.plusMinutes(duration);
+    }
+
+    public List<LunchSlotKey> getOccupiedLunchSlots() {
+        if (lunchStartTime == null || timeSlot == null || timeSlot.getDate() == null) {
+            return List.of();
+        }
+        int slotsCount = (timeSlot.getDate().getDayOfWeek() == DayOfWeek.SATURDAY) ? 2 : 4;
+        List<LunchSlotKey> slots = new ArrayList<>(slotsCount);
+        for (int i = 0; i < slotsCount; i++) {
+            slots.add(new LunchSlotKey(timeSlot, lunchStartTime.plusMinutes(i * 15L)));
+        }
+        return slots;
+    }
+
+    public LocalTime getCustomEndTime() {
+        return customEndTime;
+    }
+
+    public void setCustomEndTime(LocalTime customEndTime) {
+        this.customEndTime = customEndTime;
+    }
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\dto\TimeSlot.java ===
+package com.vitebsk.schedule.dto;
+
+import ai.timefold.solver.core.api.domain.common.PlanningId;
+import jakarta.validation.constraints.NotNull;
+
+import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalTime;
+
+public class TimeSlot {
+    @PlanningId
+    private Long id;
+    private DayOfWeek dayOfWeek;
+    @NotNull
+    private LocalDate date;
+    private LocalTime startTime;
+    private LocalTime endTime;
+
+    public TimeSlot() {
+
+    }
+
+    public TimeSlot(Long id, LocalDate date) {
+        this.id = id;
+        this.date = date;
+        this.dayOfWeek = date.getDayOfWeek();
+
+        if (this.dayOfWeek == DayOfWeek.SATURDAY) {
+            this.startTime = LocalTime.of(9, 0);
+            this.endTime = LocalTime.of(15, 0);
+        } else if (this.dayOfWeek != DayOfWeek.SUNDAY) {
+            this.startTime = LocalTime.of(8, 0);
+            this.endTime = LocalTime.of(20, 0);
+        } else throw new IllegalArgumentException("Sun is a day off");
+    }
+
+    public DayOfWeek getDayOfWeek() {
+        return dayOfWeek;
+    }
+
+    public void setDayOfWeek(DayOfWeek dayOfWeek) {
+        this.dayOfWeek = dayOfWeek;
+    }
+
+    public LocalTime getStartTime() {
+        return startTime;
+    }
+
+    public void setStartTime(LocalTime startTime) {
+        this.startTime = startTime;
+    }
+
+    public LocalTime getEndTime() {
+        return endTime;
+    }
+
+    public void setEndTime(LocalTime endTime) {
+        this.endTime = endTime;
+    }
+
+    public LocalDate getDate() {
+        return date;
+    }
+
+    public void setDate(LocalDate date) {
+        this.date = date;
+        if (date != null) {
+            this.dayOfWeek = date.getDayOfWeek();
+            if (this.startTime == null || this.endTime == null) {
+                if (this.dayOfWeek == DayOfWeek.SATURDAY) {
+                    this.startTime = LocalTime.of(9, 0);
+                    this.endTime = LocalTime.of(15, 0);
+                } else if (this.dayOfWeek != DayOfWeek.SUNDAY) {
+                    this.startTime = LocalTime.of(8, 0);
+                    this.endTime = LocalTime.of(20, 0);
+                }
+            }
+        }
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public int getTotalMinutes() {
+        if (startTime == null || endTime == null || date == null) {
+            return 0;
+        }
+        int rawMinutes = (int) Duration.between(startTime, endTime).toMinutes();
+        int lunchMinutes = (date.getDayOfWeek() == DayOfWeek.SATURDAY) ? 30 : 60;
+        return Math.max(0, rawMinutes - lunchMinutes);
+    }
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\repository\EmployeeRepository.java ===
+package com.vitebsk.schedule.repository;
+
+import com.vitebsk.schedule.dto.Employee;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+public interface EmployeeRepository extends JpaRepository<Employee, Long> {
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\service\ScheduleService.java ===
+package com.vitebsk.schedule.service;
+
+import ai.timefold.solver.core.api.solver.SolverManager;
+import com.vitebsk.schedule.dto.*;
+import com.vitebsk.schedule.repository.EmployeeRepository;
+import org.springframework.stereotype.Service;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.YearMonth;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.stream.Collectors;
+
+@Service
+public class ScheduleService {
+
+    private final EmployeeRepository employeeRepository;
+    private final Map<UUID, Schedule> solutions = new ConcurrentHashMap<>();
+    private volatile UUID lastJobId;
+
+    public ScheduleService(EmployeeRepository employeeRepository) {
+        this.employeeRepository = employeeRepository;
+    }
+
+    public Schedule buildProblem(int year, int month) {
+        List<Employee> employees = employeeRepository.findAll();
+        YearMonth ym = YearMonth.of(year, month);
+
+        List<TimeSlot> timeSlots = new ArrayList<>();
+        List<Shift> shifts = new ArrayList<>();
+        long slotId = 1;
+        long shiftId = 1;
+
+        for (int day = 1; day <= ym.lengthOfMonth(); day++) {
+            LocalDate date = ym.atDay(day);
+            if (date.getDayOfWeek() == DayOfWeek.SUNDAY) {
+                continue;
+            }
+            TimeSlot slot = new TimeSlot(slotId++, date);
+            timeSlots.add(slot);
+            for (int i = 0; i < 10; i++) {
+                shifts.add(new Shift(shiftId++, null, slot));
+            }
+        }
+
+        Schedule problem = new Schedule();
+        problem.setEmployees(employees);
+        problem.setTimeSlots(timeSlots);
+        problem.setShifts(shifts);
+        return problem;
+    }
+
+    public void saveSolution(UUID jobId, Schedule solution) {
+        trimExtraHours(solution);
+        solutions.put(jobId, solution);
+        lastJobId = jobId;
+    }
+
+    private void trimExtraHours(Schedule solution) {
+        if (solution == null || solution.getShifts() == null) return;
+
+        Map<Long, List<Shift>> shiftsByEmployee = solution.getShifts().stream()
+                .filter(s -> s.getEmployee() != null && s.getTimeSlot() != null)
+                .collect(Collectors.groupingBy(s -> s.getEmployee().getId()));
+
+        for (Employee emp : solution.getEmployees()) {
+            List<Shift> empShifts = shiftsByEmployee.getOrDefault(emp.getId(), List.of()).stream()
+                    .sorted(Comparator.comparing(s -> s.getTimeSlot().getDate()))
+                    .toList();
+
+            empShifts.forEach(s -> s.setCustomEndTime(null));
+
+            int totalMinutes = empShifts.stream()
+                    .mapToInt(Shift::getEffectiveMinutes)
+                    .sum();
+            int excessMinutes = totalMinutes - emp.getMaxMonthlyMinutes();
+
+            int idx = empShifts.size() - 1;
+            while (excessMinutes > 0 && idx >= 0) {
+                Shift shift = empShifts.get(idx);
+                int cut = Math.min(60, excessMinutes);
+
+                LocalTime originalEnd = shift.getTimeSlot().getEndTime();
+                shift.setCustomEndTime(originalEnd.minusMinutes(cut));
+
+                excessMinutes -= cut;
+                idx--;
+            }
+        }
+    }
+
+    public Schedule getSolution(UUID jobId) {
+        return jobId != null ? solutions.get(jobId) : (lastJobId != null ? solutions.get(lastJobId) : null);
+    }
+
+    public String buildHtmlTable(UUID jobId) {
+        Schedule solution = getSolution(jobId);
+        if (solution == null) {
+            return "<h3>Р Р°СЃРїРёСЃР°РЅРёРµ РµС‰Рµ РЅРµ РіРѕС‚РѕРІРѕ РёР»Рё РЅРµ Р·Р°РїСѓС‰РµРЅРѕ.</h3>";
+        }
+
+        LocalDate anyDate = solution.getTimeSlots().get(0).getDate();
+        YearMonth ym = YearMonth.from(anyDate);
+        List<LocalDate> allDates = new ArrayList<>(ym.lengthOfMonth());
+        for (int day = 1; day <= ym.lengthOfMonth(); day++) {
+            allDates.add(ym.atDay(day));
+        }
+
+        Map<Long, Map<LocalDate, Shift>> map = solution.getShifts().stream()
+                .filter(s -> s.getEmployee() != null && s.getTimeSlot() != null)
+                .collect(Collectors.groupingBy(
+                        s -> s.getEmployee().getId(),
+                        Collectors.toMap(s -> s.getTimeSlot().getDate(), s -> s, (a, b) -> a)
+                ));
+
+        StringBuilder html = new StringBuilder();
+        html.append("<html><head><meta charset='UTF-8'><style>")
+                .append("table { border-collapse: collapse; font-family: sans-serif; font-size: 11px; }")
+                .append("th, td { border: 1px solid #999; padding: 4px 6px; text-align: center; }")
+                .append("th { background: #f0f0f0; } ")
+                .append(".sun-th { background: #ffe6e6; color: #b00; } ")
+                .append(".sun-td { background: #fff5f5; color: #b00; } ")
+                .append(".work { background: #e6f7e6; } ")
+                .append(".trimmed { background: #fff8dc; } ")
+                .append(".off { color: #aaa; } ")
+                .append(".label-col { text-align: left; background: #fafafa; white-space: nowrap; font-weight: bold; } ")
+                .append(".emp-border td, .emp-border th { border-bottom: 2px solid #444; }") // Р¶РёСЂРЅР°СЏ Р»РёРЅРёСЏ РјРµР¶РґСѓ СЃРѕС‚СЂСѓРґРЅРёРєР°РјРё
+                .append("</style></head><body>");
+
+        html.append("<h3>РћС†РµРЅРєР° СЂРµС€РµРЅРёСЏ (Score): ").append(solution.getScore()).append("</h3>");
+        html.append("<table><tr><th>РЎРѕС‚СЂСѓРґРЅРёРє</th><th>Р§Р°СЃС‹</th><th>РџРѕРєР°Р·Р°С‚РµР»СЊ</th>");
+
+        for (LocalDate d : allDates) {
+            boolean isSunday = d.getDayOfWeek() == DayOfWeek.SUNDAY;
+            html.append("<th class='").append(isSunday ? "sun-th" : "").append("'>")
+                    .append(d.getDayOfMonth()).append(".")
+                    .append(String.format("%02d", d.getMonthValue())).append("<br>")
+                    .append(d.getDayOfWeek().toString().substring(0, 3)).append("</th>");
+        }
+        html.append("</tr>");
+
+        for (Employee emp : solution.getEmployees()) {
+            Map<LocalDate, Shift> empShifts = map.getOrDefault(emp.getId(), Collections.emptyMap());
+            double totalHours = empShifts.values().stream()
+                    .mapToInt(Shift::getEffectiveMinutes)
+                    .sum() / 60.0;
+
+            html.append("<tr>")
+                    .append("<td rowspan='4' style='text-align:left; white-space:nowrap; border-bottom: 2px solid #444;'><b>")
+                    .append(emp.getName()).append("</b></td>")
+                    .append("<td rowspan='4' style='border-bottom: 2px solid #444;'><b>")
+                    .append(totalHours).append(" / ").append(emp.getMaxMonthlyHours()).append("</b></td>")
+                    .append("<td class='label-col'>РќР°С‡Р°Р»Рѕ</td>");
+
+            for (LocalDate d : allDates) {
+                Shift s = empShifts.get(d);
+                if (s != null) {
+                    String cls = s.getCustomEndTime() != null ? "trimmed" : "work";
+                    html.append("<td class='").append(cls).append("'>").append(s.getTimeSlot().getStartTime()).append("</td>");
+                } else {
+                    appendOffCell(html, emp, d);
+                }
+            }
+            html.append("</tr>");
+
+            html.append("<tr><td class='label-col'>РљРѕРЅРµС†</td>");
+            for (LocalDate d : allDates) {
+                Shift s = empShifts.get(d);
+                if (s != null) {
+                    String cls = s.getCustomEndTime() != null ? "trimmed" : "work";
+                    html.append("<td class='").append(cls).append("'>").append(s.getEffectiveEndTime()).append("</td>");
+                } else {
+                    appendOffCell(html, emp, d);
+                }
+            }
+            html.append("</tr>");
+
+            html.append("<tr><td class='label-col'>РќР°С‡Р°Р»Рѕ РѕР±РµРґР°</td>");
+            for (LocalDate d : allDates) {
+                Shift s = empShifts.get(d);
+                if (s != null) {
+                    String cls = s.getCustomEndTime() != null ? "trimmed" : "work";
+                    html.append("<td class='").append(cls).append("'>")
+                            .append(s.getLunchStartTime() != null ? s.getLunchStartTime() : "-")
+                            .append("</td>");
+                } else {
+                    appendOffCell(html, emp, d);
+                }
+            }
+            html.append("</tr>");
+
+            html.append("<tr class='emp-border'><td class='label-col'>РљРѕРЅРµС† РѕР±РµРґР°</td>");
+            for (LocalDate d : allDates) {
+                Shift s = empShifts.get(d);
+                if (s != null) {
+                    String cls = s.getCustomEndTime() != null ? "trimmed" : "work";
+                    html.append("<td class='").append(cls).append("'>")
+                            .append(s.getLunchTimeEnd() != null ? s.getLunchTimeEnd() : "-")
+                            .append("</td>");
+                } else {
+                    appendOffCell(html, emp, d);
+                }
+            }
+            html.append("</tr>");
+        }
+        Map<LocalDate, Long> staffCountByDate = solution.getShifts().stream()
+                .filter(s -> s.getEmployee() != null && s.getTimeSlot() != null)
+                .collect(Collectors.groupingBy(
+                        s -> s.getTimeSlot().getDate(),
+                        Collectors.counting()
+                ));
+
+        html.append("<tr style='background: #e8eef5; font-weight: bold;'>")
+                .append("<td colspan='3' style='text-align: right; padding-right: 10px;'>Р’СЃРµРіРѕ С‡РµР»РѕРІРµРє РІ СЃРјРµРЅСѓ:</td>");
+
+        for (LocalDate d : allDates) {
+            if (d.getDayOfWeek() == DayOfWeek.SUNDAY) {
+                html.append("<td class='sun-td'>0</td>");
+            } else {
+                long count = staffCountByDate.getOrDefault(d, 0L);
+                // Р•СЃР»Рё РјРµРЅСЊС€Рµ 6 С‡РµР»РѕРІРµРє, РїРѕРґСЃРІРµС‚РёРј РєСЂР°СЃРЅС‹Рј РґР»СЏ РєРѕРЅС‚СЂРѕР»СЏ
+                String warnStyle = count < 6 ? " style='background: #ffcccc; color: #900;'" : "";
+                html.append("<td").append(warnStyle).append(">").append(count).append("</td>");
+            }
+        }
+        html.append("</tr>");
+
+        html.append("</table></body></html>");
+        return html.toString();
+    }
+
+    private void appendOffCell(StringBuilder html, Employee emp, LocalDate d) {
+        if (d.getDayOfWeek() == DayOfWeek.SUNDAY) {
+            html.append("<td class='sun-td'>Р’СЃ</td>");
+            return;
+        }
+        String status = (emp.getVacation() != null && emp.getVacation().contains(d)) ? "РћС‚РїСѓСЃРє" :
+                (emp.getDisability() != null && emp.getDisability().contains(d)) ? "Р‘РѕР»СЊРЅ." : "Р’С‹С…";
+        html.append("<td class='off'>").append(status).append("</td>");
+    }
+
+
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\util\ScheduleConstraintProvider.java ===
+package com.vitebsk.schedule.util;
+
+import ai.timefold.solver.core.api.score.HardSoftScore;
+import ai.timefold.solver.core.api.score.stream.*;
+import com.vitebsk.schedule.dto.Employee;
+import com.vitebsk.schedule.dto.Shift;
+import com.vitebsk.schedule.dto.TimeSlot;
+import org.springframework.stereotype.Component;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
+import java.util.function.Function;
+
+@Component
+public class ScheduleConstraintProvider implements ConstraintProvider {
+
+    @Override
+    public Constraint[] defineConstraints(ConstraintFactory constraintFactory) {
+        return new Constraint[]{
+                oneShiftPerDay(constraintFactory),
+                unavailableEmployee(constraintFactory),
+                minSixEmployeesPerDay(constraintFactory),
+                emptyDayConflict(constraintFactory),
+                minMonthlyHours(constraintFactory),
+                balanceWorkload(constraintFactory),
+                validLunchWindow(constraintFactory),
+                maxTwoEmployeesOnLunch(constraintFactory),
+                maxOvertimeForTrimming(constraintFactory),
+                minimizeTrimmedMinutes(constraintFactory)
+        };
+    }
+
+    Constraint oneShiftPerDay(ConstraintFactory constraintFactory) {
+        return constraintFactory
+                .forEachUniquePair(Shift.class,
+                        Joiners.equal(Shift::getEmployee),
+                        Joiners.equal(shift -> shift.getTimeSlot().getDate()))
+                .penalize(HardSoftScore.ONE_HARD)
+                .asConstraint("One shift per day conflict");
+    }
+
+    Constraint unavailableEmployee(ConstraintFactory factory) {
+        return factory.forEach(Shift.class)
+                .filter(shift -> {
+                    LocalDate date = shift.getTimeSlot().getDate();
+                    return shift.getEmployee().isUnavailableOn(date);
+                })
+                .penalize(HardSoftScore.ONE_HARD)
+                .asConstraint("Employee is unavailable");
+    }
+
+    Constraint minSixEmployeesPerDay(ConstraintFactory constraintFactory) {
+        return constraintFactory
+                .forEach(Shift.class)
+                .groupBy(Shift::getTimeSlot, ConstraintCollectors.countDistinct(Shift::getEmployee))
+                .filter(((timeSlot, count) -> count < 6))
+                .penalize(HardSoftScore.ONE_HARD, ((timeSlot, count) -> 6 - count))
+                .asConstraint("Min six employees per day");
+    }
+
+    Constraint emptyDayConflict(ConstraintFactory constraintFactory) {
+        return constraintFactory
+                .forEach(TimeSlot.class)
+                .ifNotExists(Shift.class, Joiners.equal(Function.identity(), Shift::getTimeSlot))
+                .penalize(HardSoftScore.ONE_HARD, timeSlot -> 6)
+                .asConstraint("No employees assigned");
+    }
+
+    Constraint minMonthlyHours(ConstraintFactory factory) {
+        return factory.forEach(Shift.class)
+                .groupBy(Shift::getEmployee,
+                        ConstraintCollectors.sum(shift -> shift.getTimeSlot().getTotalMinutes()))
+                .complement(Employee.class, employee -> 0L)
+                .filter((employee, totalMinutes) -> totalMinutes < employee.getMaxMonthlyMinutes())
+                .penalize(HardSoftScore.ONE_HARD,
+                        (employee, totalMinutes) -> (int) (employee.getMaxMonthlyMinutes() - totalMinutes))
+                .asConstraint("Under monthly hours norm");
+    }
+
+    Constraint maxOvertimeForTrimming(ConstraintFactory factory) {
+        return factory.forEach(Shift.class)
+                .groupBy(Shift::getEmployee,
+                        ConstraintCollectors.sum(shift -> shift.getTimeSlot().getTotalMinutes()))
+                .filter((employee, totalMinutes) -> totalMinutes > employee.getMaxMonthlyMinutes() + 300)
+                .penalize(HardSoftScore.ONE_HARD,
+                        (employee, totalMinutes) -> (int) (totalMinutes - (employee.getMaxMonthlyMinutes() + 660)))
+                .asConstraint("Too many hours to trim");
+    }
+
+    Constraint minimizeTrimmedMinutes(ConstraintFactory factory) {
+        return factory.forEach(Shift.class)
+                .groupBy(Shift::getEmployee,
+                        ConstraintCollectors.sum(shift -> shift.getTimeSlot().getTotalMinutes()))
+                .filter((employee, totalMinutes) -> totalMinutes > employee.getMaxMonthlyMinutes())
+                .penalize(HardSoftScore.ONE_SOFT,
+                        (employee, totalMinutes) -> (int) (totalMinutes - employee.getMaxMonthlyMinutes()) * 50L)
+                .asConstraint("Minimize trimmed minutes");
+    }
+
+    Constraint balanceWorkload(ConstraintFactory factory) {
+        return factory.forEach(Shift.class)
+                .groupBy(Shift::getEmployee, ConstraintCollectors.sum(s -> s.getTimeSlot().getTotalMinutes()))
+                .complement(Employee.class, employee -> 0L)
+                .groupBy(ConstraintCollectors.toList((employee, minutes) -> minutes))
+                .penalize(HardSoftScore.ONE_SOFT, (List<Long> allMinutes) -> {
+                    double avg = allMinutes.stream().mapToLong(Long::longValue).average().orElse(0.0);
+                    return allMinutes.stream().mapToInt(m -> (int) Math.abs(m - avg)).sum();
+                })
+                .asConstraint("Balance workload");
+    }
+
+    Constraint validLunchWindow(ConstraintFactory constraintFactory) {
+        return constraintFactory
+                .forEach(Shift.class)
+                .filter(shift -> {
+                    DayOfWeek day = shift.getTimeSlot().getDate().getDayOfWeek();
+                    LocalTime start = shift.getLunchStartTime();
+                    LocalTime end = shift.getLunchTimeEnd();
+
+                    if (day == DayOfWeek.SATURDAY) {
+                        return start.isBefore(LocalTime.of(10, 0)) || end.isAfter(LocalTime.of(13, 0));
+                    }
+                    return start.isBefore(LocalTime.of(11, 0)) || end.isAfter(LocalTime.of(16, 0));
+                })
+                .penalize(HardSoftScore.ONE_HARD)
+                .asConstraint("Lunch outside allowed window");
+    }
+
+    Constraint maxTwoEmployeesOnLunch(ConstraintFactory factory) {
+        return factory.forEach(Shift.class)
+                .flattenLast(Shift::getOccupiedLunchSlots)
+                .groupBy(Function.identity(), ConstraintCollectors.count())
+                .filter((lunchSlotKey, count) -> count > 2)
+                .penalize(HardSoftScore.ONE_HARD,
+                        (lunchSlotKey, count) -> (int) (count - 2))
+                .asConstraint("Max two employees on lunch at the same time");
+    }
+
+}
+=== D:\projects\schedule\src\main\java\com\vitebsk\schedule\ScheduleApplication.java ===
+package com.vitebsk.schedule;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class ScheduleApplication {
+
+	public static void main(String[] args) {
+		SpringApplication.run(ScheduleApplication.class, args);
+	}
+
+}
+=== D:\projects\schedule\src\main\resources\application.properties ===
+spring.application.name=schedule
+timefold.solver.termination.spent-limit=30s
+
+# ============ H2 ==========
+spring.datasource.url=jdbc:h2:mem:scheduledb
+spring.datasource.driverClassName=org.h2.Driver
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.hibernate.ddl-auto=create-drop
+spring.h2.console.enabled=true
+=== D:\projects\schedule\src\test\java\com\vitebsk\schedule\ScheduleApplicationTests.java ===
+package com.vitebsk.schedule;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+
+@SpringBootTest
+class ScheduleApplicationTests {
+
+	@Test
+	void contextLoads() {
+	}
+
+}
+=== D:\projects\schedule\target\classes\application.properties ===
+spring.application.name=schedule
+timefold.solver.termination.spent-limit=30s
+
+# ============ H2 ==========
+spring.datasource.url=jdbc:h2:mem:scheduledb
+spring.datasource.driverClassName=org.h2.Driver
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.hibernate.ddl-auto=create-drop
+spring.h2.console.enabled=true
+=== D:\projects\schedule\pom.xml ===
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>4.2.0</version>
+		<relativePath/> <!-- lookup parent from repository -->
+	</parent>
+	<groupId>com.vitebsk</groupId>
+	<artifactId>schedule</artifactId>
+	<version>0.0.1-SNAPSHOT</version>
+	<name/>
+	<description/>
+	<url/>
+	<licenses>
+		<license/>
+	</licenses>
+	<developers>
+		<developer/>
+	</developers>
+	<scm>
+		<connection/>
+		<developerConnection/>
+		<tag/>
+		<url/>
+	</scm>
+	<properties>
+		<java.version>25</java.version>
+		<timefold-solver.version>2.9.0</timefold-solver.version>
+	</properties>
+	<dependencies>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-h2console</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>ai.timefold.solver</groupId>
+			<artifactId>timefold-solver-spring-boot-starter</artifactId>
+		</dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+
+    </dependencies>
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>ai.timefold.solver</groupId>
+				<artifactId>timefold-solver-bom</artifactId>
+				<version>${timefold-solver.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.springframework.boot</groupId>
+				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+		</plugins>
+	</build>
+
+</project>

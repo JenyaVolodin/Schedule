@@ -30,6 +30,7 @@ public class ScheduleService {
     public Schedule buildProblem(int year, int month) {
         List<Employee> employees = employeeRepository.findAll();
         YearMonth ym = YearMonth.of(year, month);
+        employees.forEach(employee -> employee.setAdjustedMonthlyMinutes(calculateAdjustedMonthlyMinutes(employee, ym)));
 
         List<TimeSlot> timeSlots = new ArrayList<>();
         List<Shift> shifts = new ArrayList<>();
@@ -43,7 +44,7 @@ public class ScheduleService {
             }
             TimeSlot slot = new TimeSlot(slotId++, date);
             timeSlots.add(slot);
-            for (int i = 0; i < 10; i++) {
+            for (int i = 0; i < 9; i++) {
                 shifts.add(new Shift(shiftId++, null, slot));
             }
         }
@@ -77,7 +78,7 @@ public class ScheduleService {
             int totalMinutes = empShifts.stream()
                     .mapToInt(Shift::getEffectiveMinutes)
                     .sum();
-            int excessMinutes = totalMinutes - emp.getMaxMonthlyMinutes();
+            int excessMinutes = totalMinutes - emp.getAdjustedMonthlyMinutes();
 
             int idx = empShifts.size() - 1;
             while (excessMinutes > 0 && idx >= 0) {
@@ -165,7 +166,7 @@ public class ScheduleService {
                     .append("<td rowspan='4' style='text-align:left; white-space:nowrap; border-bottom: 2px solid #444;'><b>")
                     .append(emp.getName()).append("</b></td>")
                     .append("<td rowspan='4' style='border-bottom: 2px solid #444;'><b>")
-                    .append(totalHours).append(" / ").append(emp.getMaxMonthlyHours()).append("</b></td>")
+                    .append(totalHours).append(" / ").append(emp.getAdjustedMonthlyMinutes() / 60.0)
                     .append("<td class='label-col'>Начало</td>");
 
             for (LocalDate d : allDates) {
@@ -234,7 +235,6 @@ public class ScheduleService {
                 html.append("<td class='sun-td'>0</td>");
             } else {
                 long count = staffCountByDate.getOrDefault(d, 0L);
-                // Если меньше 6 человек, подсветим красным для контроля
                 String warnStyle = count < 6 ? " style='background: #ffcccc; color: #900;'" : "";
                 html.append("<td").append(warnStyle).append(">").append(count).append("</td>");
             }
@@ -253,6 +253,29 @@ public class ScheduleService {
         String status = (emp.getVacation() != null && emp.getVacation().contains(d)) ? "Отпуск" :
                 (emp.getDisability() != null && emp.getDisability().contains(d)) ? "Больн." : "Вых";
         html.append("<td class='off'>").append(status).append("</td>");
+    }
+
+    private int calculateAdjustedMonthlyMinutes(Employee employee, YearMonth yearMonth) {
+        Set<LocalDate> vacation = employee.getVacation() == null ? Set.of() : new HashSet<>(employee.getVacation());
+
+        Set<LocalDate> disability = employee.getDisability() == null ? Set.of() : new HashSet<>(employee.getDisability());
+
+        int deductionMinutes = 0;
+
+        for (int day = 1; day <= yearMonth.lengthOfMonth(); day++) {
+            LocalDate date = yearMonth.atDay(day);
+            if (date.getDayOfWeek() == DayOfWeek.SUNDAY) {
+                continue;
+            }
+            if (vacation.contains(date)) {
+                deductionMinutes += 8 * 60;
+            }
+            else if (disability.contains(date)) {
+                TimeSlot timeSlot = new TimeSlot(0L, date);
+                deductionMinutes += timeSlot.getTotalMinutes();
+            }
+        }
+        return Math.max(0, employee.getMaxMonthlyMinutes() - deductionMinutes);
     }
 
 

@@ -20,6 +20,9 @@ public class Employee {
     private List<LocalDate> disability;
     private int maxMonthlyHours;
 
+    @Transient
+    private int adjustedMonthlyMinutes;
+
     public Employee() {
 
     }
@@ -92,5 +95,13 @@ public class Employee {
     @Override
     public int hashCode() {
         return id != null ? id.hashCode() : System.identityHashCode(this);
+    }
+
+    public int getAdjustedMonthlyMinutes() {
+        return adjustedMonthlyMinutes;
+    }
+
+    public void setAdjustedMonthlyMinutes(int adjustedMonthlyMinutes) {
+        this.adjustedMonthlyMinutes = adjustedMonthlyMinutes;
     }
 }

@@ -74,32 +74,26 @@ public class ScheduleConstraintProvider implements ConstraintProvider {
 
     Constraint minMonthlyHours(ConstraintFactory factory) {
         return factory.forEach(Shift.class)
-                .groupBy(Shift::getEmployee,
-                        ConstraintCollectors.sum(shift -> shift.getTimeSlot().getTotalMinutes()))
+                .groupBy(Shift::getEmployee, ConstraintCollectors.sum(shift -> shift.getTimeSlot().getTotalMinutes()))
                 .complement(Employee.class, employee -> 0L)
-                .filter((employee, totalMinutes) -> totalMinutes < employee.getMaxMonthlyMinutes())
-                .penalize(HardSoftScore.ONE_HARD,
-                        (employee, totalMinutes) -> (int) (employee.getMaxMonthlyMinutes() - totalMinutes))
+                .filter((employee, totalMinutes) -> totalMinutes < employee.getAdjustedMonthlyMinutes())
+                .penalize(HardSoftScore.ONE_HARD, (employee, totalMinutes) -> employee.getAdjustedMonthlyMinutes() - totalMinutes)
                 .asConstraint("Under monthly hours norm");
     }
 
     Constraint maxOvertimeForTrimming(ConstraintFactory factory) {
         return factory.forEach(Shift.class)
-                .groupBy(Shift::getEmployee,
-                        ConstraintCollectors.sum(shift -> shift.getTimeSlot().getTotalMinutes()))
-                .filter((employee, totalMinutes) -> totalMinutes > employee.getMaxMonthlyMinutes() + 300)
-                .penalize(HardSoftScore.ONE_HARD,
-                        (employee, totalMinutes) -> (int) (totalMinutes - (employee.getMaxMonthlyMinutes() + 300)))
+                .groupBy(Shift::getEmployee, ConstraintCollectors.sum(shift -> shift.getTimeSlot().getTotalMinutes()))
+                .filter((employee, totalMinutes) -> totalMinutes > employee.getAdjustedMonthlyMinutes() + 300)
+                .penalize(HardSoftScore.ONE_HARD, (employee, totalMinutes) -> (int) (totalMinutes - (employee.getAdjustedMonthlyMinutes() + 300)))
                 .asConstraint("Too many hours to trim");
     }
 
     Constraint minimizeTrimmedMinutes(ConstraintFactory factory) {
         return factory.forEach(Shift.class)
-                .groupBy(Shift::getEmployee,
-                        ConstraintCollectors.sum(shift -> shift.getTimeSlot().getTotalMinutes()))
-                .filter((employee, totalMinutes) -> totalMinutes > employee.getMaxMonthlyMinutes())
-                .penalize(HardSoftScore.ONE_SOFT,
-                        (employee, totalMinutes) -> (int) ((totalMinutes - employee.getMaxMonthlyMinutes()) * 50))
+                .groupBy(Shift::getEmployee, ConstraintCollectors.sum(shift -> shift.getTimeSlot().getTotalMinutes()))
+                .filter((employee, totalMinutes) -> totalMinutes > employee.getAdjustedMonthlyMinutes())
+                .penalize(HardSoftScore.ONE_SOFT, (employee, totalMinutes) -> (int) ((totalMinutes - employee.getAdjustedMonthlyMinutes()) * 50))
                 .asConstraint("Minimize trimmed minutes");
     }
 
